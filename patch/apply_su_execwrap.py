@@ -68,22 +68,30 @@ static int ksu_execwrap_pre(struct kprobe *p, struct pt_regs *regs)
     fn = (const char __user **)&uregs->regs[0];
     if (!*fn)
         return 0;
-    if (strncpy_from_user_nofault(path, *fn, sizeof(path)) < 0)
-        return 0;
+    /* ★ 2026-11-30 真机结论：本内核 kprobe 里 strncpy_from_user_nofault()
+     * 一律 -EFAULT（见 apply_sc_inject 里 10-23 的同一条结论），所以 v6 的
+     * execwrap 虽然 kprobe rc=0、路径也对，却在第一跳就 return 0 静默退场
+     * —— 这就是「execwrap 挂上了却从不改写」的真因。
+     * 改用 copy_from_user_nofault，并按 MTE 去掉指针高字节标签。 */
+    {
+        const void __user *usrc =
+            (const void __user *)((unsigned long)*fn & ~0xFF00000000000000UL);
+        memset(path, 0, sizeof(path));
+        if (copy_from_user_nofault(path, usrc, sizeof(path) - 1))
+            return 0;
+        path[sizeof(path) - 1] = 0;
+    }
     if (strcmp(path, "su") && strcmp(path, "/system/bin/su"))
         return 0;
     if (current_uid().val != 0 && !__ksu_is_allow_uid_for_current(current_uid().val))
         return 0;
 
     n = strlen(ksu_su_path) + 1;
-    sp = (char __user *)uregs->sp - n;
-    pagefault_disable();
-    if (raw_copy_to_user(sp, ksu_su_path, n)) {
-        pagefault_enable();
+    sp = (char __user *)(((unsigned long)uregs->sp - n) & ~0xFUL);
+    if (copy_to_user_nofault(sp, ksu_su_path, n))
         return 0;
-    }
-    pagefault_enable();
     *fn = sp;
+    pr_alert("ksu: execwrap hit uid=%d %s -> %s\n", current_uid().val, path, ksu_su_path);
 
     ksu_disable_seccomp_atomic();
     ksu_su_saved_cred = override_creds(ksu_cred);
