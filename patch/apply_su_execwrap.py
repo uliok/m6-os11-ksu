@@ -91,7 +91,7 @@ static int ksu_execwrap_pre(struct kprobe *p, struct pt_regs *regs)
     if (copy_to_user_nofault(sp, ksu_su_path, n))
         return 0;
     *fn = sp;
-    pr_alert("ksu: execwrap hit uid=%d %s -> %s\n", current_uid().val, path, ksu_su_path);
+    /* ★ 零 printk：原子路径下日志会拖死 qcom_wdt_kthread（见 02-su 文档 §5） */
 
     ksu_disable_seccomp_atomic();
     ksu_su_saved_cred = override_creds(ksu_cred);
