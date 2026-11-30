@@ -59,6 +59,10 @@ on:
         description: "编进 ko 的默认管理器包名（如 com.resukisu.resukisu）；留空=沿用源码默认"
         default: ""
         required: false
+      su_patch:
+        description: "打自研 su 补丁（sc_inject/execwrap/cred-fix）；false = 上游原生 sucompat（98260 口径）"
+        type: boolean
+        default: true
 
 jobs:
   build:
@@ -199,10 +203,14 @@ jobs:
           KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
           echo "KernelSU 源码目录: ${KSUDIR:-（没找到）}"
           if [ -n "$KSUDIR" ] && [ -f "$GITHUB_WORKSPACE/patch/apply_sc_inject.py" ]; then
-            python3 "$GITHUB_WORKSPACE/patch/apply_sc_inject.py" "$KSUDIR" || true
-            echo "---- 注入结果自检 ----"
-            grep -n "ksu_sc_table_addr\|skip redirect" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -4 || true
-            grep -n "skip redirect" "$KSUDIR/kernel/hook/syscall_hook_manager.c" | head -2 || true
+            if [ "${{ inputs.su_patch }}" = "true" ]; then
+              python3 "$GITHUB_WORKSPACE/patch/apply_sc_inject.py" "$KSUDIR" || true
+              echo "---- 注入结果自检 ----"
+              grep -n "ksu_sc_table_addr\|skip redirect" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -4 || true
+              grep -n "skip redirect" "$KSUDIR/kernel/hook/syscall_hook_manager.c" | head -2 || true
+            else
+              echo "su_patch=false -> 跳过 sc_inject（走上游原生 sucompat，98260 口径）"
+            fi
             # 多管理器包名补丁：让一份 ko 同时认官方 / Next / BakaSU
             if [ -f "$GITHUB_WORKSPACE/patch/apply_mgr_pkgs.py" ]; then
               python3 "$GITHUB_WORKSPACE/patch/apply_mgr_pkgs.py" "$KSUDIR" || true
@@ -298,6 +306,7 @@ jobs:
           fi
 
       - name: su creds 修复
+        if: ${{ inputs.su_patch }}
         run: |
           cd work/Code_Opensource/kernel
           KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
@@ -321,6 +330,7 @@ jobs:
           grep -n "commit_creds((struct cred \*)get_cred(ksu_cred))" "$HOOK" | head -2
 
       - name: su 诊断补丁
+        if: ${{ inputs.su_patch }}
         run: |
           cd work/Code_Opensource/kernel
           KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
