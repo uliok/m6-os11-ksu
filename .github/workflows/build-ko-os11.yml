@@ -338,6 +338,15 @@ jobs:
           echo "---- execwrap-read 自检 ----"
           grep -n "m6: execwrap bytewise read" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
 
+      - name: "m6: execwrap sp tag + 诊断计数器"
+        run: |
+          cd work/Code_Opensource/kernel
+          KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
+          [ -n "$KSUDIR" ] || { echo "!! 没有源码目录"; exit 1; }
+          python3 "$GITHUB_WORKSPACE/patch/apply_execwrap_fix2.py" "$KSUDIR"
+          echo "---- execwrap-fix2 自检 ----"
+          grep -n "m6: execwrap tag mask\|m6_dbg_e" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -4
+
       - name: su 诊断补丁
         run: |
           cd work/Code_Opensource/kernel
