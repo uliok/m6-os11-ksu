@@ -306,14 +306,6 @@ jobs:
           echo "---- m6-domain 自检 ----"
           grep -n "m6: ksu domain retry" "$KSUDIR/kernel/selinux/selinux.c" | head -2
 
-      - name: "m6: execwrap 读名兜底（bulk 跨页 -EFAULT）"
-        run: |
-          cd work/Code_Opensource/kernel
-          KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
-          [ -n "$KSUDIR" ] || { echo "!! 没有源码目录"; exit 1; }
-          python3 "$GITHUB_WORKSPACE/patch/apply_execwrap_read.py" "$KSUDIR"
-          grep -n "m6: execwrap bytewise read" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
-
       - name: su creds 修复
         run: |
           cd work/Code_Opensource/kernel
@@ -336,6 +328,15 @@ jobs:
           python3 "$GITHUB_WORKSPACE/patch/apply_su_commitcred.py" "$KSUDIR"
           echo "---- commitcred 自检 ----"
           grep -n "commit_creds((struct cred \*)get_cred(ksu_cred))" "$HOOK" | head -2
+
+      - name: "m6: execwrap 读名兜底（apply_su_execwrap 之后）"
+        run: |
+          cd work/Code_Opensource/kernel
+          KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
+          [ -n "$KSUDIR" ] || { echo "!! 没有源码目录"; exit 1; }
+          python3 "$GITHUB_WORKSPACE/patch/apply_execwrap_read.py" "$KSUDIR"
+          echo "---- execwrap-read 自检 ----"
+          grep -n "m6: execwrap bytewise read" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
 
       - name: su 诊断补丁
         run: |
