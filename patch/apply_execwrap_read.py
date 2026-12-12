@@ -18,22 +18,18 @@ import os
 import sys
 
 MARK = "m6: execwrap bytewise read"
-OLD = '''    {
-        const void __user *usrc =
-            (const void __user *)((unsigned long)*fn & ~0xFF00000000000000UL);
-        memset(path, 0, sizeof(path));
-        if (copy_from_user_nofault(path, usrc, sizeof(path) - 1))
-            return 0;
-        path[sizeof(path) - 1] = 0;
-    }'''
+OLD = '''    if (strncpy_from_user_nofault(path, *fn, sizeof(path)) < 0)
+        return 0;'''
 NEW = '''    {
+        /* m6: execwrap bytewise read. strncpy_from_user_nofault 在本内核 kprobe
+         * 里恒 -EFAULT；固定长度 bulk copy 又会因短字符串尾部跨页 -EFAULT ⇒
+         * 先 bulk，失败再逐字节读到 NUL。 */
         const void __user *usrc =
             (const void __user *)((unsigned long)*fn & ~0xFF00000000000000UL);
+        int _i;
+
         memset(path, 0, sizeof(path));
-        /* m6: execwrap bytewise read. 文件名尾部跨页时 bulk copy 会 -EFAULT，
-         * 逐字节再读一遍（单字节不会连带相邻页）。 */
         if (copy_from_user_nofault(path, usrc, sizeof(path) - 1)) {
-            int _i;
             memset(path, 0, sizeof(path));
             for (_i = 0; _i < (int)sizeof(path) - 1; _i++) {
                 if (copy_from_user_nofault(&path[_i],
