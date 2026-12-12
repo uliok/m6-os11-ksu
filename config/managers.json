@@ -129,6 +129,17 @@
     "apk_file": "FinaSU_v1.4.2.apk",
     "sc_inject": true
   },
+  "finasu202": {
+    "repo": "LyraVoid/FinaSU",
+    "ref": "v2.0.2",
+    "tarball": true,
+    "uapi": 7,
+    "manager": "me.yuki.fina",
+    "note": "= APK vc 33394 / v2.0.2；uapi 6→7（UID 策略快照），只配 2.0.2 管理器；av-filter 全套补丁已对 2.0.2 源码本地预演通过",
+    "apk_vc": 33394,
+    "apk_file": "FinaSU_v2.0.2_33394-release.apk",
+    "sc_inject": true
+  },
   "next342": {
     "repo": "KernelSU-Next/KernelSU-Next",
     "ref": "v3.4.2",
