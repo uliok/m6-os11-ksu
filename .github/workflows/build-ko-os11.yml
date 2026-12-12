@@ -23,6 +23,10 @@ on:
         description: "关 CONFIG_MODVERSIONS（产物不带 __versions，走 ko_patch2 SHN_ABS 路线；与作者包 kernelsu_v325_os11.ko 同形状）"
         type: boolean
         default: true
+      noprobe:
+        description: "去探针：su-check 的 stat/access kprobe 不注册（stat/access 返回真实 ENOENT）"
+        type: boolean
+        default: false
       target:
         description: "内核档位（本仓库默认只跑 os11；m6 留给对照）"
         default: "os11"
@@ -218,6 +222,16 @@ jobs:
             fi
           fi
 
+      - name: "去探针（noprobe=true 时）"
+        if: ${{ inputs.noprobe }}
+        run: |
+          cd work/Code_Opensource/kernel
+          KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
+          [ -n "$KSUDIR" ] || { echo "!! 没有源码目录"; exit 1; }
+          python3 "$GITHUB_WORKSPACE/patch/apply_noprobe.py" "$KSUDIR"
+          echo "---- noprobe 自检 ----"
+          grep -n "su-check probes removed" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
+
       - name: 统一版本号（KSU_VERSION 对齐管理器）
         if: ${{ inputs.ksu_version != '' }}
         run: |
@@ -313,6 +327,15 @@ jobs:
           [ -n "$KSUDIR" ] || { echo "!! 没有源码目录"; exit 1; }
           python3 "$GITHUB_WORKSPACE/patch/apply_ksu_cred_refresh.py" "$KSUDIR"
           grep -n "m6: refresh ksu_cred sid" "$KSUDIR/kernel/selinux/selinux.c" | head -2
+
+      - name: "m6: ksu_cred 补满 caps"
+        run: |
+          cd work/Code_Opensource/kernel
+          KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
+          [ -n "$KSUDIR" ] || { echo "!! 没有源码目录"; exit 1; }
+          python3 "$GITHUB_WORKSPACE/patch/apply_ksu_cred_caps.py" "$KSUDIR"
+          echo "---- ksu-cred-caps 自检 ----"
+          grep -n "m6: ksu_cred full caps" "$KSUDIR/kernel/selinux/selinux.c" | head -2
 
       - name: su creds 修复
         run: |
