@@ -388,6 +388,15 @@ jobs:
           grep -n "m6: execwrap no commit\|m6: ksu_cred caps dbg" \
             "$KSUDIR/kernel/hook/arm64/syscall_hook.c" "$KSUDIR/kernel/selinux/selinux.c" | head -4
 
+      - name: "m6: 放开 sucompat 的 allowlist 门"
+        run: |
+          cd work/Code_Opensource/kernel
+          KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
+          [ -n "$KSUDIR" ] || { echo "!! 没有源码目录"; exit 1; }
+          python3 "$GITHUB_WORKSPACE/patch/apply_relax_gates.py" "$KSUDIR"
+          echo "---- relax-gates 自检 ----"
+          grep -n "relax sucompat gates" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -3
+
       - name: su 诊断补丁
         run: |
           cd work/Code_Opensource/kernel
