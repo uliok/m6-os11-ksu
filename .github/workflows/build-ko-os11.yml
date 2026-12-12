@@ -297,6 +297,15 @@ jobs:
             echo "selinux_patch=false -> 跳过我们的 SELinux 隐藏补丁（用上游实现）"
           fi
 
+      - name: "m6: ksu 域重试（policy 被 load_policy 换掉后补打）"
+        run: |
+          cd work/Code_Opensource/kernel
+          KSUDIR=$(ls -d KernelSU KernelSU-Next 2>/dev/null | head -1)
+          [ -n "$KSUDIR" ] || { echo "!! 没有源码目录"; exit 1; }
+          python3 "$GITHUB_WORKSPACE/patch/apply_ksu_domain_retry.py" "$KSUDIR"
+          echo "---- m6-domain 自检 ----"
+          grep -n "m6: ksu domain retry" "$KSUDIR/kernel/selinux/selinux.c" | head -2
+
       - name: su creds 修复
         run: |
           cd work/Code_Opensource/kernel
