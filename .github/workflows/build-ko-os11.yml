@@ -396,6 +396,9 @@ jobs:
           python3 "$GITHUB_WORKSPACE/patch/apply_relax_gates.py" "$KSUDIR"
           echo "---- relax-gates 自检 ----"
           grep -n "relax sucompat gates" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -3
+          python3 "$GITHUB_WORKSPACE/patch/apply_su_probe_path.py" "$KSUDIR"
+          echo "---- stat/access 可见性路径自检 ----"
+          grep -n "stat/access visibility only" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
 
       - name: su 诊断补丁
         run: |

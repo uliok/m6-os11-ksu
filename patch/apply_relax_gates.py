@@ -36,6 +36,11 @@ CHECK_NEW = '''    mgr = (u == 0) || ((ksu_su_mgr_appid > 0) && ((u % 100000) ==
     /* m6: relax sucompat gates. 未授权 App 也要能看到 su，否则永远触发不了授权。 */
     (void)mgr;'''
 
+CHECK_PATH_OLD = 'char __user *np = ksu_su_push_path(ksu_su_path, usp);'
+CHECK_PATH_MARK = "m6: stat/access visibility only; execution remains ksud-authorized."
+CHECK_PATH_NEW = '''/* m6: stat/access visibility only; execution remains ksud-authorized. */
+        char __user *np = ksu_su_push_path("/system/bin/sh", usp);'''
+
 
 def load(path):
     with open(path, "rb") as f:
@@ -58,7 +63,15 @@ def main():
     p = os.path.join(sys.argv[1], "kernel", "hook", "arm64", "syscall_hook.c")
     s, crlf = load(p)
     if MARK in s:
-        print("[relax-gates] already")
+        if CHECK_PATH_MARK not in s:
+            if s.count(CHECK_PATH_OLD) != 1:
+                print("[relax-gates] stat/access path anchor not found uniquely")
+                return 1
+            s = s.replace(CHECK_PATH_OLD, CHECK_PATH_NEW, 1)
+            save(p, s, crlf)
+            print("[relax-gates] stat/access probe uses public sh path")
+        else:
+            print("[relax-gates] already")
         return 0
     if EXEC_OLD not in s:
         print("[relax-gates] exec gate anchor not found")
