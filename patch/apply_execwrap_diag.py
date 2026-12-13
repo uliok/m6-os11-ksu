@@ -28,7 +28,7 @@ DECL_OLD = '#include "../patch_memory.h"'
 DECL_NEW = '''#include "../patch_memory.h"
 
 /* m6: execwrap diagnostics */
-static int ksu_ew_diag[12] = { 0 };
+static int ksu_ew_diag[16] = { 0 };
 module_param_array_named(ew_diag, ksu_ew_diag, int, NULL, 0444);'''
 
 # (标签, 主锚点, 主替换, 短锚点/备用, 备用替换, 是否必须)

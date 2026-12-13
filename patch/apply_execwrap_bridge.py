@@ -29,15 +29,23 @@ INC_NEW = '''#include "../patch_memory.h"
 
 BODY_OLD = "    n = strlen(ksu_su_path) + 1;"
 BODY_NEW = '''    /* m6: execwrap bridge to native sucompat.
-     * 非 0 uid 走原生 handler（open ksud fd + execveat AT_EMPTY_PATH +
-     * escape_with_root_profile），授权仍由它内部的 allowlist 门决定；
-     * uid 0 保留下面的 legacy commit_creds 路径。
+     * 非 0 uid 先试原生 handler（open ksud fd + execveat AT_EMPTY_PATH +
+     * escape_with_root_profile），授权仍由它内部的 allowlist 门决定。
      * ★ 必须确认 ksu_syscall_table 可用：handler 内部用
      *   ksu_syscall_table[__NR_execveat] 执行真正的 exec，表为 NULL 时直接
-     *   调用就是空指针解引用（panic）。表由 loader 的 sc_table 参数注入，
-     *   注入不到就退回 legacy 路径。 */
-    if (current_uid().val != 0 && ksu_syscall_table && ksu_syscall_table[__NR_execveat])
-        return ksu_handle_execve_sucompat(fn, __NR_execve, uregs);
+     *   调用就是空指针解引用（panic）。
+     * ★ 真机实测（2026-12-13）：handler 里 empty_user_path() 的
+     *   copy_to_user 在 kprobe 上下文会失败 → PARM2=NULL → execveat 回
+     *   -EFAULT(-14)，App 侧表现为 Segmentation fault。所以失败就落回下面的
+     *   legacy 路径（改写路径 + commit ksu_cred），不能把 -EFAULT 直接返回。 */
+    if (current_uid().val != 0 && ksu_syscall_table && ksu_syscall_table[__NR_execveat]) {
+        long _r = ksu_handle_execve_sucompat(fn, __NR_execve, uregs);
+
+        ksu_ew_diag[9]++;
+        if (_r != -14 /* -EFAULT */)
+            return _r;
+        ksu_ew_diag[12]++;
+    }
 
     n = strlen(ksu_su_path) + 1;'''
 
