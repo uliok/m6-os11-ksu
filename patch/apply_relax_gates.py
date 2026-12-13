@@ -32,9 +32,13 @@ EXEC_NEW = '''    if (strcmp(path, "su") && strcmp(path, "/system/bin/su"))
 CHECK_OLD = '''    mgr = (u == 0) || ((ksu_su_mgr_appid > 0) && ((u % 100000) == (uid_t)ksu_su_mgr_appid));
     if (!mgr && !__ksu_is_allow_uid_for_current(u))
         return 0;'''
+# 2026-12-13：这道门**不能**放开。放开等于让任何 App（包括检测工具）都能 stat 到
+# /system/bin/su，而且拿到的是伪造 inode —— 隐藏性直接崩掉。正确语义：
+# 未授权 App 走原路径 → ENOENT（跟没 root 一样）；只有 allowlist 里的 App 才看得见。
 CHECK_NEW = '''    mgr = (u == 0) || ((ksu_su_mgr_appid > 0) && ((u % 100000) == (uid_t)ksu_su_mgr_appid));
-    /* m6: relax sucompat gates. 未授权 App 也要能看到 su，否则永远触发不了授权。 */
-    (void)mgr;'''
+    /* m6: keep the allowlist gate — unauthorized apps must not see su at all. */
+    if (!mgr && !__ksu_is_allow_uid_for_current(u))
+        return 0;'''
 
 CHECK_PATH_OLD = 'char __user *np = ksu_su_push_path(ksu_su_path, usp);'
 CHECK_PATH_MARK = "m6: stat/access visibility only; execution remains ksud-authorized."
