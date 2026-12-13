@@ -399,6 +399,10 @@ jobs:
           python3 "$GITHUB_WORKSPACE/patch/apply_su_probe_path.py" "$KSUDIR"
           echo "---- stat/access 可见性路径自检 ----"
           grep -n "stat/access visibility only" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
+          python3 "$GITHUB_WORKSPACE/patch/apply_execwrap_bridge.py" "$KSUDIR"
+          echo "---- execwrap → 原生 sucompat 桥接自检 ----"
+          grep -n "execwrap bridge to native sucompat" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -3
+          grep -n "return ksu_handle_execve_sucompat(fn, __NR_execve, uregs);" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
 
       - name: su 诊断补丁
         run: |
