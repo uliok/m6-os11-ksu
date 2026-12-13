@@ -25,7 +25,14 @@ MARK = "m6: execwrap bridge to native sucompat"
 
 INC_OLD = '#include "../patch_memory.h"'
 INC_NEW = '''#include "../patch_memory.h"
-#include "feature/sucompat.h"  /* m6: execwrap bridge to native sucompat */'''
+#include "feature/sucompat.h"  /* m6: execwrap bridge to native sucompat */
+
+/* m6: execwrap bridge 开关。默认 0 —— 真机实测原生 handler 在这台内核上
+ * 的 execveat(AT_EMPTY_PATH) 会因 empty_user_path() 的 copy_to_user 失败而
+ * 返回 -EFAULT，且它已经调过 escape_with_root_profile()，会把任务留在
+ * 半提权状态（App 侧表现为 Segmentation fault）。需要时 echo 1 打开做 A/B。 */
+static int ksu_ew_bridge = 0;
+module_param_named(execwrap_bridge, ksu_ew_bridge, int, 0644);'''
 
 BODY_OLD = "    n = strlen(ksu_su_path) + 1;"
 BODY_NEW = '''    /* m6: execwrap bridge to native sucompat.
@@ -38,7 +45,7 @@ BODY_NEW = '''    /* m6: execwrap bridge to native sucompat.
      *   copy_to_user 在 kprobe 上下文会失败 → PARM2=NULL → execveat 回
      *   -EFAULT(-14)，App 侧表现为 Segmentation fault。所以失败就落回下面的
      *   legacy 路径（改写路径 + commit ksu_cred），不能把 -EFAULT 直接返回。 */
-    if (current_uid().val != 0 && ksu_syscall_table && ksu_syscall_table[__NR_execveat]) {
+    if (ksu_ew_bridge && current_uid().val != 0 && ksu_syscall_table && ksu_syscall_table[__NR_execveat]) {
         long _r = ksu_handle_execve_sucompat(fn, __NR_execve, uregs);
 
         ksu_ew_diag[9]++;
