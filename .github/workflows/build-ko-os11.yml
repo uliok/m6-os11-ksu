@@ -407,6 +407,10 @@ jobs:
           echo "---- execwrap 诊断计数器自检 ----"
           grep -n "module_param_array_named(ew_diag" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
           grep -c "ksu_ew_diag\[" "$KSUDIR/kernel/hook/arm64/syscall_hook.c"
+          python3 "$GITHUB_WORKSPACE/patch/apply_execwrap_commit_allowlist.py" "$KSUDIR"
+          echo "---- execwrap commit + allowlist 自检 ----"
+          grep -n "execwrap commit for allowlisted" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -3
+          grep -c "commit_creds((struct cred \*)get_cred(ksu_cred));" "$KSUDIR/kernel/hook/arm64/syscall_hook.c"
 
       - name: su 诊断补丁
         run: |
