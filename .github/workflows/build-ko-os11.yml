@@ -403,6 +403,10 @@ jobs:
           echo "---- execwrap → 原生 sucompat 桥接自检 ----"
           grep -n "execwrap bridge to native sucompat" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -3
           grep -n "return ksu_handle_execve_sucompat(fn, __NR_execve, uregs);" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
+          python3 "$GITHUB_WORKSPACE/patch/apply_execwrap_diag.py" "$KSUDIR"
+          echo "---- execwrap 诊断计数器自检 ----"
+          grep -n "module_param_array_named(ew_diag" "$KSUDIR/kernel/hook/arm64/syscall_hook.c" | head -2
+          grep -c "ksu_ew_diag\[" "$KSUDIR/kernel/hook/arm64/syscall_hook.c"
 
       - name: su 诊断补丁
         run: |
