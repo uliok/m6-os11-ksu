@@ -37,7 +37,7 @@ typedef int (*status_open_fn)(struct inode *inode, struct file *filp);
 typedef void (*fake_status_init_fn)(void);
 typedef char *(*simple_trans_get_fn)(struct file *file, const char __user *buf,
                                      size_t size);
-typedef int (*simple_trans_set_fn)(struct file *file, size_t n);
+typedef void (*simple_trans_set_fn)(struct file *file, size_t n);
 
 static write_op3_fn native_ctx_write;
 static write_op3_fn native_acc_write;
@@ -180,6 +180,13 @@ static ssize_t call_native_transaction(struct file *file,
     return ret;
 }
 
+/* initialize_fake_status() is static and never address-taken in KSU, so it
+ * has no KCFI type hash prefix; call it without CFI instrumentation. */
+static __nocfi void call_init_fake_status(void)
+{
+    native_init_fake_status();
+}
+
 static ssize_t tramp_ctx_write(struct file *file, const char __user *ubuf,
                                size_t size, loff_t *ppos)
 {
@@ -206,7 +213,7 @@ static void ksuselhide_work_fn(struct work_struct *w)
     }
     if (native_init_fake_status &&
         (!native_fake_status_sym || !READ_ONCE(*native_fake_status_sym)))
-        native_init_fake_status();
+        call_init_fake_status();
 
     rc = swap_fops("/sys/fs/selinux/context", &ctx_ops, &ctx_orig,
                    (void *)tramp_ctx_write, NULL, &ctx_hooked);
