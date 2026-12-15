@@ -79,24 +79,17 @@ jobs:
       - name: 产物校验（vermagic / __versions）
         run: |
           mkdir -p artifacts
-          llvm-strip --strip-debug companion/ksuselhide.ko || true
-          python3 tools/patch_vermagic.py companion/ksuselhide.ko artifacts/ksuselhide.ko \
-            "6.1.157-android14-11-g84ffa64b710b" --no-versions
-          python3 tools/patch_vermagic.py artifacts/ksuselhide.ko \
-            "6.1.157-android14-11-g84ffa64b710b" --check
-          python3 - <<'EOF'
-          import struct
-          p = 'artifacts/ksuselhide.ko'
-          b = open(p, 'rb').read()
-          assert b.startswith(b'\x7fELF')
-          i = b.find(b'vermagic=')
-          print('vermagic:', b[i:i+96].split(b'\0')[0].decode())
-          print('size:', len(b))
-          EOF
-          sha256sum artifacts/ksuselhide.ko
-          ls -lh artifacts/ksuselhide.ko
+          for m in ksuselhide ksusetproc; do
+            llvm-strip --strip-debug companion/$m.ko || true
+            python3 tools/patch_vermagic.py companion/$m.ko artifacts/$m.ko \
+              "6.1.157-android14-11-g84ffa64b710b" --no-versions
+            python3 tools/patch_vermagic.py artifacts/$m.ko \
+              "6.1.157-android14-11-g84ffa64b710b" --check
+          done
+          ls -lh artifacts/
+          sha256sum artifacts/*.ko
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ksuselhide-ko
-          path: artifacts/ksuselhide.ko
+          name: companion-ko
+          path: artifacts/
