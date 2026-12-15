@@ -1,0 +1,101 @@
+name: build-companion
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 依赖
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list \
+                     /etc/apt/sources.list.d/azure-cli*.list 2>/dev/null || true
+          sudo apt-get update -qq || echo "apt-get update 失败，继续"
+          sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev zip unzip \
+            curl git python3 cpio rsync dwarves clang-17 lld-17 llvm-17 || true
+          for t in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump \
+                   llvm-readelf llvm-strip llvm-size llvm-as llvm-dis; do
+            src=$(command -v ${t}-17 || true)
+            [ -n "$src" ] && sudo ln -sf "$src" "/usr/local/bin/$t"
+          done
+          clang --version | head -2
+
+      - name: 缓存厂商源码
+        id: cache-src
+        uses: actions/cache@v4
+        with:
+          path: src.zip
+          key: honor-src-os11-v1
+
+      - name: 下载厂商源码
+        if: steps.cache-src.outputs.cache-hit != 'true'
+        env:
+          SRC_URL: ${{ vars.HONOR_SRC_URL }}
+        run: |
+          [ -n "$SRC_URL" ] || { echo "!! HONOR_SRC_URL 未配置"; exit 1; }
+          curl -L --retry 3 --max-time 3000 \
+            -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36" \
+            -H "Referer: https://www.honor.com/global/opensource/detail.html" \
+            -o src.zip "$SRC_URL"
+          ls -lh src.zip
+
+      - name: 解包并准备外部模块构建树
+        run: |
+          unzip -o -q src.zip Code_Opensource.tar.gz
+          mkdir -p work
+          tar -xzf Code_Opensource.tar.gz -C work Code_Opensource/kernel
+          cd work/Code_Opensource/kernel
+          sed -i "s/^SUBLEVEL = .*/SUBLEVEL = 157/" Makefile
+          touch .scmversion
+          mkdir -p out
+          cp "$GITHUB_WORKSPACE/config/device-os11.config" out/.config
+          ./scripts/config --file out/.config -e MODULES -e MODVERSIONS -e MODULE_UNLOAD || true
+          ./scripts/config --file out/.config -d LOCALVERSION_AUTO || true
+          ./scripts/config --file out/.config -d MODULE_SIG_ALL -d MODULE_SIG_FORCE -d MODULE_SIG || true
+          if [ ! -f fs/f2fs/hyper_prealloc.c ]; then
+            ./scripts/config --file out/.config -d F2FS_HYPER_PREALLOC || true
+          fi
+          ./scripts/config --file out/.config --set-str LOCALVERSION "" || true
+          export LOCALVERSION="-android14-11-g84ffa64b710b"
+          make -s O=out ARCH=arm64 LLVM=1 olddefconfig
+          grep -E "CONFIG_(MODVERSIONS|MODULE_UNLOAD|LOCALVERSION|SMP|PREEMPT)" out/.config | head
+          make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 modules_prepare
+
+      - name: 编译 ksuselhide.ko
+        run: |
+          set -o pipefail
+          cd work/Code_Opensource/kernel
+          export LOCALVERSION="-android14-11-g84ffa64b710b"
+          export KBUILD_BUILD_USER=build-user KBUILD_BUILD_HOST=build-host
+          export KBUILD_MODPOST_WARN=1
+          make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 M="$GITHUB_WORKSPACE/companion" modules
+          ls -l "$GITHUB_WORKSPACE/companion/ksuselhide.ko"
+          llvm-nm "$GITHUB_WORKSPACE/companion/ksuselhide.ko" | grep ' U ' | head -40
+
+      - name: 产物校验（vermagic / __versions）
+        run: |
+          mkdir -p artifacts
+          python3 tools/patch_vermagic.py companion/ksuselhide.ko artifacts/ksuselhide.ko \
+            "6.1.157-android14-11-g84ffa64b710b" --no-versions
+          python3 tools/patch_vermagic.py artifacts/ksuselhide.ko \
+            "6.1.157-android14-11-g84ffa64b710b" --check
+          python3 - <<'EOF'
+          import struct
+          p = 'artifacts/ksuselhide.ko'
+          b = open(p, 'rb').read()
+          assert b.startswith(b'\x7fELF')
+          i = b.find(b'vermagic=')
+          print('vermagic:', b[i:i+96].split(b'\0')[0].decode())
+          print('size:', len(b))
+          EOF
+          sha256sum artifacts/ksuselhide.ko
+          ls -lh artifacts/ksuselhide.ko
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ksuselhide-ko
+          path: artifacts/ksuselhide.ko
