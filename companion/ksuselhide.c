@@ -254,16 +254,7 @@ static int setproc_hook_install(void)
     return 0;
 }
 
-static void setproc_hook_remove(void)
-{
-    if (sp_active) {
-        unregister_kretprobe(&sp_krp);
-        sp_active = false;
-    }
-}
-
 static unsigned long (*kln_fn)(const char *name);
-
 static int resolve_kln(void)
 {
     struct kprobe kp = { .symbol_name = "kallsyms_lookup_name" };
@@ -347,47 +338,21 @@ static int swap_fops(const char *path, struct file_operations *copy,
     return 0;
 }
 
-static void restore_fops(const char *path, const struct file_operations *orig,
-                         bool *hooked)
-{
-    struct file *f = NULL;
-    struct inode *in;
-
-    if (!*hooked || !orig)
-        return;
-    in = lookup_inode(path, &f);
-    if (!in)
-        return;
-    WRITE_ONCE(in->i_fop, orig);
-    filp_close(f, NULL);
-    *hooked = false;
-    pr_info("ksuselhide: fops %s restored\n", path);
-}
-
 /* Reproduce selinux_transaction_write()'s buffer protocol around the
  * native 3-arg write_op handler. */
 static ssize_t call_native_transaction(struct file *file,
                                        const char __user *ubuf, size_t size,
-                                       write_op3_fn fn, const char *tag)
+                                       write_op3_fn fn)
 {
     char *kbuf;
     ssize_t ret;
-    char saved[81];
-    size_t slen = size > 80 ? 80 : size;
-    static atomic_t dbg_left = ATOMIC_INIT(120);
 
     if (!fn || !simple_get_fn || !simple_set_fn)
         return -EINVAL;
     kbuf = simple_get_fn(file, ubuf, size);
     if (IS_ERR(kbuf))
         return PTR_ERR(kbuf);
-    memcpy(saved, kbuf, slen);
-    saved[slen] = 0;
     ret = fn(file, kbuf, size);
-    if (atomic_dec_if_positive(&dbg_left) >= 0)
-        pr_info("ksuselhide: %s uid=%d size=%zu in='%s' ret=%zd out='%.*s'\n",
-                tag, current_uid().val, size, saved, ret,
-                (int)(ret > 0 && ret < 80 ? ret : 0), kbuf);
     if (ret > 0) {
         simple_set_fn(file, (size_t)ret);
         return (ssize_t)size;
@@ -405,13 +370,31 @@ static __nocfi void call_init_fake_status(void)
 static ssize_t tramp_ctx_write(struct file *file, const char __user *ubuf,
                                size_t size, loff_t *ppos)
 {
-    return call_native_transaction(file, ubuf, size, native_ctx_write, "CTX");
+    if (!native_hide_running || !READ_ONCE(*native_hide_running))
+        return (ctx_orig && ctx_orig->write)
+                   ? ctx_orig->write(file, ubuf, size, ppos)
+                   : -EINVAL;
+    return call_native_transaction(file, ubuf, size, native_ctx_write);
 }
 
 static ssize_t tramp_acc_write(struct file *file, const char __user *ubuf,
                                size_t size, loff_t *ppos)
 {
-    return call_native_transaction(file, ubuf, size, native_acc_write, "ACC");
+    if (!native_hide_running || !READ_ONCE(*native_hide_running))
+        return (acc_orig && acc_orig->write)
+                   ? acc_orig->write(file, ubuf, size, ppos)
+                   : -EINVAL;
+    return call_native_transaction(file, ubuf, size, native_acc_write);
+}
+
+static int tramp_status_open(struct inode *inode, struct file *filp)
+{
+    if (!native_hide_running || !READ_ONCE(*native_hide_running) ||
+        likely(current_uid().val < 10000))
+        return (status_orig && status_orig->open)
+                   ? status_orig->open(inode, filp)
+                   : 0;
+    return native_status_open(inode, filp);
 }
 
 static void __nocfi ksuselhide_work_fn(struct work_struct *w);
@@ -437,7 +420,7 @@ static void __nocfi ksuselhide_work_fn(struct work_struct *w)
     ra = swap_fops("/sys/fs/selinux/access", &acc_ops, &acc_orig,
                    (void *)tramp_acc_write, NULL, &acc_hooked);
     rs = swap_fops("/sys/fs/selinux/status", &status_ops, &status_orig, NULL,
-                   (void *)native_status_open, &status_hooked);
+                   (void *)tramp_status_open, &status_hooked);
     pr_info("ksuselhide: done ctx=%d acc=%d status=%d sp=%d running=%d fake=%d\n",
             rc, ra, rs, rsp,
             native_hide_running ? (int)READ_ONCE(*native_hide_running) : -1,
@@ -471,26 +454,15 @@ static int __init ksuselhide_init(void)
         return -ENOENT;
 
     schedule_delayed_work(&ksuselhide_work, HZ / 2);
+    /* Keep the module pinned: open selinuxfs files may still reference the
+     * fops copies in .bss, so unloading is inherently unsafe. */
+    __module_get(THIS_MODULE);
     return 0;
 }
 
-static void __exit ksuselhide_exit(void)
-{
-    cancel_delayed_work_sync(&ksuselhide_work);
-    setproc_hook_remove();
-    restore_fops("/sys/fs/selinux/context", ctx_orig, &ctx_hooked);
-    restore_fops("/sys/fs/selinux/access", acc_orig, &acc_hooked);
-    restore_fops("/sys/fs/selinux/status", status_orig, &status_hooked);
-    if (stock_pol) {
-        vfree(stock_pol);
-        stock_pol = NULL;
-        stock_pol_state = 0;
-    }
-    pr_info("ksuselhide: removed\n");
-}
-
+/* No module_exit on purpose: rmmod cannot safely unload while selinuxfs
+ * files opened with our fops copies may still exist. */
 module_init(ksuselhide_init);
-module_exit(ksuselhide_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Install native KSU selinux_hide fops hooks on protected kernels");
