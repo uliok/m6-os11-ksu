@@ -31,6 +31,7 @@
 #include <linux/string.h>
 #include <linux/cred.h>
 #include <linux/sched.h>
+#include <linux/atomic.h>
 
 typedef ssize_t (*write_op3_fn)(struct file *file, char *buf, size_t size);
 typedef int (*status_open_fn)(struct inode *inode, struct file *filp);
@@ -162,10 +163,11 @@ static void restore_fops(const char *path, const struct file_operations *orig,
  * native 3-arg write_op handler. */
 static ssize_t call_native_transaction(struct file *file,
                                        const char __user *ubuf, size_t size,
-                                       write_op3_fn fn)
+                                       write_op3_fn fn, const char *tag)
 {
     char *kbuf;
     ssize_t ret;
+    static atomic_t dbg_left = ATOMIC_INIT(60);
 
     if (!fn || !simple_get_fn || !simple_set_fn)
         return -EINVAL;
@@ -173,6 +175,10 @@ static ssize_t call_native_transaction(struct file *file,
     if (IS_ERR(kbuf))
         return PTR_ERR(kbuf);
     ret = fn(file, kbuf, size);
+    if (atomic_dec_if_positive(&dbg_left) >= 0)
+        pr_info("ksuselhide: %s uid=%d size=%zu in='%.*s' ret=%zd\n",
+                tag, current_uid().val, size, (int)(size > 80 ? 80 : size),
+                kbuf, ret);
     if (ret > 0) {
         simple_set_fn(file, (size_t)ret);
         return (ssize_t)size;
@@ -190,13 +196,13 @@ static __nocfi void call_init_fake_status(void)
 static ssize_t tramp_ctx_write(struct file *file, const char __user *ubuf,
                                size_t size, loff_t *ppos)
 {
-    return call_native_transaction(file, ubuf, size, native_ctx_write);
+    return call_native_transaction(file, ubuf, size, native_ctx_write, "CTX");
 }
 
 static ssize_t tramp_acc_write(struct file *file, const char __user *ubuf,
                                size_t size, loff_t *ppos)
 {
-    return call_native_transaction(file, ubuf, size, native_acc_write);
+    return call_native_transaction(file, ubuf, size, native_acc_write, "ACC");
 }
 
 static void __nocfi ksuselhide_work_fn(struct work_struct *w);
