@@ -1,1 +1,1 @@
-obj-m := ksuselhide.o ksusetproc.o
+obj-m := ksuselhide.o ksusetproc.o ksufeature.o

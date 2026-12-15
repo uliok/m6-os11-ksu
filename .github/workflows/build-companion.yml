@@ -79,7 +79,7 @@ jobs:
       - name: 产物校验（vermagic / __versions）
         run: |
           mkdir -p artifacts
-          for m in ksuselhide ksusetproc; do
+          for m in ksuselhide ksusetproc ksufeature; do
             llvm-strip --strip-debug companion/$m.ko || true
             python3 tools/patch_vermagic.py companion/$m.ko artifacts/$m.ko \
               "6.1.157-android14-11-g84ffa64b710b" --no-versions
