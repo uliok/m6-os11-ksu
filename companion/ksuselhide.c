@@ -199,10 +199,10 @@ static ssize_t tramp_acc_write(struct file *file, const char __user *ubuf,
     return call_native_transaction(file, ubuf, size, native_acc_write);
 }
 
-static void ksuselhide_work_fn(struct work_struct *w);
+static void __nocfi ksuselhide_work_fn(struct work_struct *w);
 static DECLARE_DELAYED_WORK(ksuselhide_work, ksuselhide_work_fn);
 
-static void ksuselhide_work_fn(struct work_struct *w)
+static void __nocfi ksuselhide_work_fn(struct work_struct *w)
 {
     int rc, ra, rs;
 
