@@ -183,6 +183,7 @@ struct sp_args {
 };
 
 static struct kretprobe sp_krp;
+static struct kretprobe sp_krp_native;
 static bool sp_active;
 
 static int sp_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
@@ -232,25 +233,41 @@ static int setproc_hook_install(void)
 
     if (sp_active)
         return 0;
-    addr = ksym("my_setprocattr");
-    if (!addr) {
-        pr_err("ksuselhide: my_setprocattr not found\n");
-        return -ENOENT;
-    }
+    /* On this kernel security_setprocattr still calls the stock
+     * selinux_setprocattr even though ksu_lsm_hook reports patching the
+     * hook slot, so the real entry point must be probed. */
     memset(&sp_krp, 0, sizeof(sp_krp));
-    sp_krp.kp.addr = (kprobe_opcode_t *)addr;
+    sp_krp.kp.symbol_name = "selinux_setprocattr";
     sp_krp.entry_handler = sp_entry;
     sp_krp.handler = sp_ret;
     sp_krp.data_size = sizeof(struct sp_args);
     sp_krp.maxactive = 32;
     ret = register_kretprobe(&sp_krp);
     if (ret) {
-        pr_err("ksuselhide: register_kretprobe(my_setprocattr) failed %d\n",
+        pr_err("ksuselhide: register_kretprobe(selinux_setprocattr) failed %d\n",
                ret);
         return ret;
     }
     sp_active = true;
-    pr_info("ksuselhide: kretprobe my_setprocattr OK\n");
+    pr_info("ksuselhide: kretprobe selinux_setprocattr OK\n");
+
+    /* Optional: if a future KSU LSM hook really intercepts the call, filter
+     * that path as well. */
+    addr = ksym("my_setprocattr");
+    if (addr) {
+        memset(&sp_krp_native, 0, sizeof(sp_krp_native));
+        sp_krp_native.kp.addr = (kprobe_opcode_t *)addr;
+        sp_krp_native.entry_handler = sp_entry;
+        sp_krp_native.handler = sp_ret;
+        sp_krp_native.data_size = sizeof(struct sp_args);
+        sp_krp_native.maxactive = 32;
+        ret = register_kretprobe(&sp_krp_native);
+        if (ret)
+            pr_warn("ksuselhide: optional kretprobe(my_setprocattr) failed %d\n",
+                    ret);
+        else
+            pr_info("ksuselhide: kretprobe my_setprocattr OK\n");
+    }
     return 0;
 }
 
