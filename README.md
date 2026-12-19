@@ -1,224 +1,27 @@
-# m6-os11-ksu
+# m6-os11-ksu（已归档）
 
-为**荣耀 Magic6 Pro 的两个内核档**编 KernelSU 系 `.ko` 的独立仓库：
+> **这个方案已经不再使用。** 本仓库归档，不再维护、不再跑构建，补丁与符号清单也不再更新。
 
-| 档位 | 内核 | 产物后缀 |
-|---|---|---|
-| `os11` | `6.1.157-android14-11-g84ffa64b710b`（本机 / MagicOS 11） | `_os11` |
-| `os11sp7` | `6.1.157-android14-11-g7db56fb8f741`（另一台机器 / SP7） | `_os11sp7` |
+这里曾是「按内核档位在 CI 里编 KernelSU 系 `manager.ko`」的构建夹具：给荣耀 Magic6 Pro（BVL-AN16）的两档内核
+（`os11` = `6.1.157-android14-11-g84ffa64b710b`、`os11sp7` = `6.1.157-android14-11-g7db56fb8f741`），
+用 GitHub Actions 编 SukiSU / FinaSU / KernelSU-Next / BakaSU / 官方 KernelSU 的 LKM，
+其中 SukiSU / FinaSU / KernelSU-Next 三条线带 SELinux 隐藏补丁；产物由 App 侧 `ko_patch2` 补符号后 `insmod`。
 
-流程照抄自 [`m6-bvlgari-ksu`](../m6-bvlgari-ksu)（MagicOS 10 / `…g7d3922fade43`，已验证），
-这边做三件事：**加档位**（`config/targets.json` 的 `os11` / `os11sp7`）、**独立产物命名**（两份 ko 不会互相覆盖）、
-**SELinux 隐藏层打进 SukiSU / FinaSU / KernelSU-Next 三家的线**（见下文）。
+## 为什么停用
 
-## 两个内核档其实同源
+- **一份内核一个 ko**：`vermagic` 逐字比对，两档内核就得两份产物，换内核要重编一轮（单发 25–40 分钟）。
+- **得跟着管理器跑**：每家管理器一个 uapi，管理器升级就要再编，补丁锚点和符号清单都得同步维护。
+- **已被运行时方案取代**：现在在手机上从已安装管理器 APK 里 carve 出同版本的 `manager.ko`，
+  用 `kopatch` 按当次 KASLR slide 现改符号、`patchvermagic` 对齐 `uname -r`，
+  管理器换版本直接跟着管理器走，不需要为每个内核档位预编 ko。
 
-SP7 的 boot.img 实测（`荣耀Magic6Pro-boot分区-实机提取-SP7-20261105.img`）：
+## 现在用什么
 
-| 检查项 | 结果 |
-|---|---|
-| 内核版本 | `6.1.157-android14-11-g7db56fb8f741`，与本机同属 **ACK android14-11 / 6.1.157** |
-| 内嵌 IKCONFIG | sha256 `7fbcc7c9…8061`，与本仓库 `config/device-os11.config` **逐字节相同**（7888 行） |
-| boot header | v4，无 ramdisk，`kernel_size=40,942,080`，AVB 自洽（内核没被改过） |
-| 唯一差异 | `LOCALVERSION`：`-g7db56fb8f741` vs `-g84ffa64b710b` |
+统一在 **m6forge**（机内动态 LKM 提权 App，覆盖 98260 / 99235 / 99491-v2 / 99490 / 143204 五条路线，私有仓库）。
+各路线源仓：`m6-os11-98260`、`m6-os11-99235`、`m6-os11-99491-v2`、`m6-os11-99490`、`m6-os11-143204`。
 
-所以**源码、config、补丁偏移全共用**（`commit_creds` 都是 `0x15fe88`），
-只是 `vermagic` 逐字比对，所以两档必须各出一份 ko —— 混装要么被内核直接拒载
-（`invalid module format`），要么管理器报「需要更新内核」。
+## 仓库里剩下什么
 
-> 想合成一份？实测两档产物**同尺寸**（719,104 B）、`vermagic` 同在**偏移 203,046**、
-> 只差 12 个十六进制字符（`84ffa64b710b` / `7db56fb8f741`，等长）。
-> 也就是说「一份 ko + 装载前原地改这 12 字节」可行（`susfs_insmod` 就是这套思路），
-> 但默认仍出两份：零风险，且 APK 侧按 `uname -r` 自动选，不需要额外逻辑。
-
-## 源码从哪来
-
-优先 `vars.HONOR_SRC_URL_OS11`（MagicOS 11.0.0.110 对应的荣耀开源包）；
-没配就退回 `vars.HONOR_SRC_URL`（MagicOS 10 的 `Bvlgari_MagicOS10.0_Code_Opensource`，树是 6.1.128）。
-
-退路为什么也能用：workflow 会把 `SUBLEVEL` 改成 157、`LOCALVERSION` 设成目标串，
-vermagic 就对齐了。**但** `__versions` 里的结构体 CRC 是按树算的，如果目标内核对某些结构体有改动，
-编译出的 ko 装载后会在 `execve` 阶段跪 —— 所以第一发务必按下面的判据验一遍。
-
-## 跑
-
-```bash
-# 单发：FinaSU（这条线带我们的 SELinux 隐藏补丁）
-gh workflow run build-ko-os11.yml --ref rel-150 -f target=os11 \
-  -f ksu_repo=LyraVoid/FinaSU -f ksu_ref=v1.6.1 \
-  -f ksu_tarball=https://codeload.github.com/LyraVoid/FinaSU/tar.gz/refs/tags/v1.6.1 \
-  -f ko_alias=finasu161seh -f ksu_version=33198 -f mgr_pkg=me.yuki.fina \
-  -f hook_mode=manual -F selinux_patch=true -F no_modversions=true -F ksu_debug=true
-
-# 一次把「四家原厂管理器 × 两个内核」排上（每个 job 25~40 分钟，注意额度）
-# BakaSU / KernelSU 原厂线 selinux_patch=false；SukiSU / FinaSU / Next 需要隐藏时 =true
-for t in os11 os11sp7; do
-  for m in "SukiSU-Ultra/SukiSU-Ultra v4.3.0-r1 sukisu430 41140 com.sukisu.ultra manual" \
-           "KernelSU-Next/KernelSU-Next v3.4.2 ksunext342 33355 com.rifsxd.ksunext manual" \
-           "Baka-SU/BakaSU d5e9e025b8b49155f8014684d64c91742b465f65 bakasu420 35252 com.resukisu.resukisu manual" \
-           "tiann/KernelSU v3.3.1 ksu331 32680 me.weishu.kernelsu auto"; do
-    set -- $m
-    gh workflow run build-ko-os11.yml --ref rel-150 -R uliok/m6-os11-ksu \
-      -f target=$t -f ksu_repo=$1 -f ksu_ref=$2 \
-      -f ksu_tarball="https://codeload.github.com/$1/tar.gz/$2" \
-      -f ko_alias=$3 -f ksu_version=$4 -f mgr_pkg=$5 -f hook_mode=$6 \
-      -F selinux_patch=false -F no_modversions=true -F ksu_debug=true
-    sleep 2
-  done
-done
-```
-
-`selinux_patch`（默认 `true`）是总闸：关掉时 workflow 会跳过**四个**入口 ——
-`apply_selinux_hide_direct_store.py` 以及三个 `selinux_hide*` 步骤
-（备份只抓一次 / hook 进入日志 / 改直写 .data）。只关一处不够：那三步各自都会改 `selinux_hide.c`。
-
-产物 → 载荷 → APK：
-
-```bash
-python tools/ci_ko.py pull --target os11 --sync     # 校验 vermagic 后落进 payload/os11/
-cd ../m6-shell && bash tools/build_apk.sh release   # sync 自动跑，末尾逐文件核对
-```
-
-## 产物判据（CI 里自动跑，不符直接失败）
-
-1. `vermagic` 逐字等于目标档位的内核串（`os11` / `os11sp7` 各一个）；
-2. `__versions` 段 `size=0`（B 路线形状，见文末）；
-3. `strings kernelsu_*.ko | grep sucompat` 有输出（kprobe 后端补丁生效）；
-4. 打进 APK 后再跑一遍总检：
-
-```bash
-python scripts/audit_apk_kos.py "D:/githubs/ksu-app/dist/M6Shell-9.30-multimgr.apk" \
-  --expect-build g84ffa64b710b
-```
-
-`audit_apk_kos.py` 用的是和 App 里 `KoPatcher` **同一套定位方式**（`.symtab` →
-`do_get_info`/`do_get_info_legacy` → `movz` 立即数），所以它过了就等于「现场改版本号这条路能走」：
-每份 ko 必须有两个非空上报符号，且两个函数体里「都出现、30000..65535、后面不跟 movk」的常数**正好一个**。
-不合格退出码 1，可以直接当门禁（`--json` 便于机器读）。
-
-## 管理器矩阵
-
-一个管理器一份 ko（`uapi` 是内核态 ABI，跨代必报 `UAPI version mismatch`）。五家实测：
-
-| 管理器 | 包名 | vc | uapi | 源码点 | config 键 | SELinux 补丁 |
-|---|---|---|---|---|---|---|
-| FinaSU 1.6.1 | `me.yuki.fina` | 33198 | 6 | `v1.6.1` | `rel-150` 线 | **有** |
-| SukiSU Ultra 4.3.0-r2 | `com.sukisu.ultra` | 41150 | 6 | `v4.3.0-r2` | `sukisu430` | **有**（`selinux_patch=true` 时） |
-| KernelSU-Next 3.4.2 | `com.rifsxd.ksunext` | 33355 | 5 | `v3.4.2` | `next342` | **有**（`selinux_patch=true` 时） |
-| BakaSU | `com.resukisu.resukisu` | 35252 | 6 | **commit `d5e9e025`** | `basu420` | 无 |
-| KernelSU | `me.weishu.kernelsu` | 32680 | 5 | `v3.3.1` | `ksu331` | 无 |
-
-### ⚠ BakaSU 的 tag 与 APK 不是一回事
-
-```
-BakaSU d5e9e025b8b49155f8014684d64c91742b465f65: KERNEL_SU_UAPI_VERSION = 6;   ← 对应 APK 35252
-BakaSU v4.2.0-rc3:                               KERNEL_SU_UAPI_VERSION = 4;   ← tag，编出来必 mismatch
-```
-
-按 tag `v4.2.0-rc3` 编的 ko（493,568 B）装到 35252 的 APK 上会直接报 `UAPI version mismatch`；
-按 commit 编才是对的（564,256 B）。**一律以 `config/managers.json` 的 `basu420.ref` 为准，不要用 tag。**
-
-### uapi 对照（按源码 `uapi/supercall.h` 核实）
-
-```
-tiann/KernelSU v3.2.5        → 2   ← 一键越狱包/kit 自带那份，只配它自带的 3.2.5 管理器
-tiann/KernelSU v3.3.1        → 5
-KernelSU-Next v3.4.2         → 5
-BakaSU d5e9e025              → 6
-FinaSU v1.5.0                → 6
-SukiSU v4.3.0-r1 / r2        → 6
-```
-
-uapi6 的几家编的时候会自动跑 `patch/apply_sc_inject.py`（配置里 `sc_inject: true`）。
-核对任意一批 APK 是否和仓库配置同一代：
-
-```bash
-AAPT2="D:/Android/Sdk/build-tools/35.0.0/aapt2.exe" \
-  python scripts/check_manager_apk.py "C:/Users/<user>/Desktop/apks" --strict
-```
-
-## SELinux 隐藏层（SukiSU / FinaSU / KernelSU-Next）
-
-实现在 `patch/selinux_hide_wrappers.inc`（由 `patch/apply_selinux_hide_direct_store.py` 插入 `kernel/feature/selinux_hide.c`）：
-
-| 层 | 做法 |
-|---|---|
-| 类型真相源 | 开机读 `/vendor/etc/selinux/precompiled_sepolicy`，不在出厂策略里的类型 → `-EINVAL` |
-| status 假页 | app 读到的 `sequence=0 policyload=0` |
-| access 规则对 | 命中表 → 照常算，再把 allowed 首 token 清零 |
-| `avdSeqNo` | app 的**所有** access 响应统一写成 `1`（一位数也要改，否则永远停在原值） |
-| attr 第三条腿 | kretprobe `selinux_setprocattr`：把 `EPERM` 改写 `EINVAL` |
-
-验证基线（DirtySepolicy 2.2，SukiSU 4.3.0-r2 / FinaSU 1.6.1 / KernelSU-Next 3.4.2 + 上面这套）：
-
-```
-OK: no dirty sepolicy found
-INFO: sequence=0 policyload=0
-```
-
-BakaSU 与 KernelSU **不带这套**：上游自身的 `selinux_hide` 保留不动。BakaSU 的锚点差异
-（`write_op` 强转、无 status-unhook、`ksu_ro_write` 前置声明）已在 direct_store 脚本中兼容，
-但本套件未给 BakaSU 编这套补丁。
-
-## 已知缺口
-
-1. **CRC 基准在这台机上拿不到**（2026-10-28 实测，见 `docs/device-truth-os11-20261028.md`）：
-   `/vendor_dlkm/lib/modules` 那 436 个 ko **全部是 DSP 内核（6.1.57-gbfe3896ae95e / maybe-dirty）编的**，
-   与主内核 6.1.157 无关，`match_main_kernel = 0`。不是权限问题，是数据不存在 ⇒ A 路线不成立，
-   **B 路线（开着 MODVERSIONS 编、编完清空 `__versions`、装载时 SHN_ABS）是唯一路线**。
-2. **五家管理器的提权已在真机走通**：SukiSU Ultra / FinaSU / KernelSU-Next 三家带 SELinux 隐藏，
-   DirtySepolicy 报 `OK: no dirty sepolicy found`；BakaSU / KernelSU 使用原厂模块。
-   SP7 档的 ko 只过了 `vermagic` 与版本号自检 —— 手上没有跑那个内核的设备。
-3. `su98260` 只在 SELinux Permissive 窗口可用；模块加载后 Enforcing 恢复，装完再做特性探测必失败 ——
-   这是设计使然，不是 bug。
-
-## 目录
-
-```
-.github/workflows/build-ko-os11.yml         CI（target 默认 os11，另有 os11sp7 / m6 档）
-config/targets.json                         档位表（唯一真源：localversion / sublevel / config / source_var）
-config/managers.json                        管理器 ↔ 上游仓库/ref/uapi/apk 版本号
-config/device-os11.config                   从 boot.img 的 IKCONFIG 解出来的真机 config（两档共用）
-patch/selinux_hide_wrappers.inc             SELinux 隐藏层实现（SukiSU / FinaSU / Next 三家）
-patch/apply_selinux_hide_direct_store.py    把它插进 selinux_hide.c（锚点失败即退出）
-patch/apply_sc_inject.py                    uapi6 的 sc_table 注入补丁
-patch/apply_mgr_pkgs.py                     多管理器包名补丁
-scripts/audit_apk_kos.py                    包内 ko 总检（vermagic / 版本常数 / 上报函数），可当门禁
-scripts/commit_creds_offset.py              从 boot.img 的 __ksymtab 离线算 commit_creds 偏移
-scripts/check_crc.py                        __versions CRC 比对
-scripts/gen_shim.py                         缺失符号的 kallsyms 运行时解析垫片
-scripts/check_manager_apk.py                离线核对「桌面 APK ↔ managers.json」，--strict 可当门禁
-docs/                                       逐次推进的取证实录（progress_YYYYMMDD*.md）
-tools/target.py                             resolve / vermagic / matrix
-tools/ci_ko.py                              pull / status，产物回灌 payload/<target>
-```
-
-## 与另一仓库的分工
-
-- `m6-bvlgari-ksu`：MagicOS 10 档，公开、有历史记录、产物已被真机验证。
-- **本仓库**：MagicOS 11 + SP7 两档，独立演进；流程变了也优先在这边试，稳了再回灌那边。
-
-## 附：A / B 两条产物形状
-
-| 路线 | 产物形状 | 门禁 | 适用 |
-|---|---|---|---|
-| A 有设备 | `__versions` 有 180 条左右（`MODVERSIONS=y`） | vermagic + **CRC 逐符号比对** | 能拿到「同内核编的厂商 ko」时首选 |
-| B 无设备 | `__versions` **size=0**（`MODVERSIONS=n`） | vermagic + 装载时 `ko_patch2` 把 UNDEF 写成 live kallsyms 的 `SHN_ABS`（内核不做版本比对） | **当前**（`no_modversions` 默认 `true`） |
-
-B 的实测依据：作者包 `kernelsu_v325_os11.ko` 的 `__versions` 段就是 **size=0**，
-配上 `ko_patch2 $KO /proc/kallsyms` 照样在 110 内核上 Live。
-
-## 常用命令
-
-```bash
-python tools/target.py list                                            # 所有档位
-python tools/target.py resolve --target os11sp7                        # 该档位的 localversion / config / 产物名
-python tools/target.py vermagic --target os11sp7 --ko kernelsu_x.ko    # 核对该 ko 的 vermagic 是否属于这档
-python tools/target.py matrix --targets os11,os11sp7 --managers ksu331,next342,basu420,sukisu430
-
-# 从 boot.img 离线算 commit_creds 偏移（两个内核都是 0x15fe88）
-python scripts/commit_creds_offset.py "C:/Users/<user>/Desktop/荣耀Magic6Pro-boot分区-实机提取-SP7-20261105.img"
-
-# 打进 APK 后的总检（SP7 那份）
-python scripts/audit_apk_kos.py <apk> --expect-build g7db56fb8f741
-```
+`config/`、`patch/`、`scripts/`、`tools/`、`.github/workflows/` 保留原样，只作历史参考
+（`rel-150` 是当年 CI 实际 checkout 的构建分支）。`docs/` 的逐次取证实录已清理，
+需要时用 git 历史找回：`git log -- docs/`。
